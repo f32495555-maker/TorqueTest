@@ -42,10 +42,12 @@ def export_record_workbook(output: Path, metadata: TestMetadata, session: TestSe
     sheet.append(headers)
     for index, point in enumerate(session.points, start=1):
         readings = point.readings + [None] * (3 - len(point.readings))
+        complete = point.complete
         sheet.append([
             index, system_number, metadata.company, metadata.factory_number, point.direction.label,
-            point.nominal, *readings[:3], point.average,
-            point.relative_error(session.error_formula), point.repeatability,
+            point.nominal, *readings[:3], point.average if complete else None,
+            point.relative_error(session.error_formula) if complete else None,
+            point.repeatability if complete else None,
             point.status(metadata.accuracy_level, session.error_formula).value, metadata.test_date,
         ])
     header_fill = PatternFill("solid", fgColor="1F4E78")
@@ -94,12 +96,19 @@ def build_certificate_replacements(metadata: TestMetadata, session: TestSession,
         "$base02$": metadata.factory_number,
     }
     names = ("One", "Two", "Three")
+    # 模板固定预留3个顺时针位置；用户未填写的测试点必须替换为空，不能残留占位符。
+    for name in names:
+        prefix = f"$PositiveCheckPoint{name}"
+        result[f"{prefix}$"] = ""
+        result[f"{prefix}Average$"] = ""
+        result[f"{prefix}Relative$"] = ""
+        result[f"{prefix}Repeat$"] = ""
     for name, point in zip(names, points):
         prefix = f"$PositiveCheckPoint{name}"
         result[f"{prefix}$"] = _number(point.nominal)
-        result[f"{prefix}Average$"] = _number(point.average)
-        result[f"{prefix}Relative$"] = _number(point.relative_error(session.error_formula))
-        result[f"{prefix}Repeat$"] = _number(point.repeatability)
+        result[f"{prefix}Average$"] = _number(point.average if point.complete else None)
+        result[f"{prefix}Relative$"] = _number(point.relative_error(session.error_formula) if point.complete else None)
+        result[f"{prefix}Repeat$"] = _number(point.repeatability if point.complete else None)
     return result
 
 
@@ -129,14 +138,24 @@ def build_raw_record_replacements(metadata: TestMetadata, session: TestSession, 
         "$CheckPointToValue$": f"{_number(metadata.range_max)} N·m",
         "$Wt1$": "", "$Wt2$": "", "$Wt3$": "", "$Wt4$": "",
     }
-    for row_number, point in enumerate(session.points, start=1):
-        readings = point.readings + [None, None, None]
-        values = [
-            point.nominal, readings[0], readings[1], readings[2], point.average,
-            point.relative_error(session.error_formula), point.repeatability,
-        ]
-        for column_number, value in enumerate(values):
-            result[f"$Data{row_number}{column_number}$"] = _number(value)
+    # 原始记录模板固定有6行×7项，先全部置空，再按方向分别填入1～3行和4～6行。
+    for row_number in range(1, 7):
+        for column_number in range(7):
+            result[f"$Data{row_number}{column_number}$"] = ""
+    for direction, start_row in ((Direction.CLOCKWISE, 1), (Direction.COUNTERCLOCKWISE, 4)):
+        points = [point for point in session.points if point.direction is direction]
+        for offset, point in enumerate(points[:3]):
+            row_number = start_row + offset
+            readings = point.readings + [None, None, None]
+            complete = point.complete
+            values = [
+                point.nominal, readings[0], readings[1], readings[2],
+                point.average if complete else None,
+                point.relative_error(session.error_formula) if complete else None,
+                point.repeatability if complete else None,
+            ]
+            for column_number, value in enumerate(values):
+                result[f"$Data{row_number}{column_number}$"] = _number(value)
     return result
 
 

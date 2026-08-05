@@ -149,13 +149,15 @@ class TestRepository:
             error_formula=test.error_formula,
         )
         for ordinal, point in enumerate(test.points):
+            # 只有采满三次才保存计算结果；未完成测试点只保存已有原始读数和“待测试”状态。
+            complete = point.complete
             point_row = TestPointRow(
                 ordinal=ordinal,
                 direction=point.direction.value,
                 nominal=Decimal(str(point.nominal)),
-                average=_decimal_or_none(point.average),
-                relative_error=_decimal_or_none(point.relative_error(test.error_formula)),
-                repeatability=_decimal_or_none(point.repeatability),
+                average=_decimal_or_none(point.average if complete else None),
+                relative_error=_decimal_or_none(point.relative_error(test.error_formula) if complete else None),
+                repeatability=_decimal_or_none(point.repeatability if complete else None),
                 result=point.status(metadata.accuracy_level, test.error_formula).value,
             )
             for sequence, item in enumerate(point.measurements, start=1):
