@@ -10,6 +10,7 @@ from .ui.main_window import MainWindow
 
 
 def main() -> int:
+    """程序入口：读取配置、准备目录、创建Qt应用和主窗口，并进入事件循环。"""
     config = load_config()
     example = config.resource_dir / "config.example.toml"
     target = config.base_dir / "config.toml"

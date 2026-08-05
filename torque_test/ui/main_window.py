@@ -46,23 +46,35 @@ from ..services.serial_worker import SerialReader, available_ports
 
 
 class UiBridge(QObject):
+    """把串口后台线程事件安全转发到Qt主界面线程。"""
+
+    # measurement携带Measurement对象；serial_error携带错误文本；serial_state携带连接布尔值。
     measurement = Signal(object)
     serial_error = Signal(str)
     serial_state = Signal(bool)
 
 
 class MainWindow(QMainWindow):
+    """扭力计测试工具主窗口，组织资料录入、串口采集、计算、保存和报告导出。"""
+
+    # 测试结果表的固定列定义；测试点行数由用户输入动态决定。
     COLUMNS = ["方向", "测试点\n(N·m)", "第1次", "第2次", "第3次", "平均值", "相对误差\n(%)", "重复性\n(%)", "判定"]
 
     def __init__(self, config: AppConfig) -> None:
+        """创建主窗口。
+
+        参数config为已经解析的程序总配置；构造过程只准备界面和内存会话，
+        MySQL连接会延迟到首次保存或查询时建立。
+        """
         super().__init__()
+        # 全局配置和当前测试会话。
         self.config = config
         self.session = TestSession.from_nominals(
             (20, 60, 100), reading_limit=config.test.reading_count, error_formula=config.test.error_formula
         )
-        self.serial_reader: SerialReader | None = None
-        self.repository: TestRepository | None = None
-        self.last_system_number = ""
+        self.serial_reader: SerialReader | None = None  # 当前串口后台读取器，未连接时为None。
+        self.repository: TestRepository | None = None  # 延迟创建的MySQL仓储对象。
+        self.last_system_number = ""  # 最近一次成功保存后取得的系统编号。
         self.bridge = UiBridge()
         self.bridge.measurement.connect(self._accept_measurement)
         self.bridge.serial_error.connect(self._show_serial_error)
@@ -76,6 +88,7 @@ class MainWindow(QMainWindow):
         self._refresh_table()
 
     def _build_ui(self) -> None:
+        """创建主标签页和底部状态栏。"""
         tabs = QTabWidget()
         tabs.addTab(self._build_test_tab(), "测试采集")
         tabs.addTab(self._build_history_tab(), "历史记录")
@@ -83,6 +96,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("就绪 · 推荐仪表使用命令输出方式")
 
     def _build_test_tab(self) -> QWidget:
+        """创建“测试采集”页并返回其根控件。"""
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(18, 16, 18, 16)
@@ -144,8 +158,10 @@ class MainWindow(QMainWindow):
         return page
 
     def _build_metadata_group(self) -> QGroupBox:
+        """创建被测器具、标准器、环境和自定义测试点输入区域。"""
         box = QGroupBox("被测器具与环境信息")
         grid = QGridLayout(box)
+        # fields用英文键定位输入框，保存时再转换成TestMetadata中文业务含义。
         self.fields: dict[str, QLineEdit] = {}
         definitions = [
             ("company", "委托单位"), ("factory_number", "出厂编号"),
@@ -196,6 +212,7 @@ class MainWindow(QMainWindow):
         return box
 
     def _build_serial_group(self) -> QGroupBox:
+        """创建串口选择、连接按钮和实时测量值显示区域。"""
         box = QGroupBox("串口与实时数据")
         layout = QVBoxLayout(box)
         connection = QHBoxLayout()
@@ -222,6 +239,7 @@ class MainWindow(QMainWindow):
         return box
 
     def _build_history_tab(self) -> QWidget:
+        """创建按出厂编号或委托单位查询MySQL历史记录的页面。"""
         page = QWidget()
         layout = QVBoxLayout(page)
         search_row = QHBoxLayout()
@@ -240,11 +258,13 @@ class MainWindow(QMainWindow):
         return page
 
     def _apply_style(self) -> None:
+        """读取QSS样式文件并应用到整个主窗口。"""
         style_path = Path(__file__).resolve().parent.parent / "assets" / "style.qss"
         if style_path.exists():
             self.setStyleSheet(style_path.read_text(encoding="utf-8"))
 
     def _refresh_ports(self) -> None:
+        """重新扫描系统串口，并尽量保留用户此前选中的端口。"""
         current = self.port_combo.currentText()
         ports = available_ports()
         self.port_combo.clear()
@@ -255,6 +275,7 @@ class MainWindow(QMainWindow):
             self.port_combo.addItem("未发现串口")
 
     def _toggle_serial(self) -> None:
+        """根据当前状态连接或断开串口。"""
         if self.serial_reader:
             self.serial_reader.stop()
             self.serial_reader = None
@@ -273,6 +294,7 @@ class MainWindow(QMainWindow):
         self.serial_reader.start()
 
     def _set_serial_state(self, connected: bool) -> None:
+        """接收后台连接状态并更新按钮和提示文字；connected表示是否已连接。"""
         self.connect_button.setText("断开" if connected else "连接")
         if not connected:
             self.live_meta.setText("串口未连接 · 推荐命令方式")
@@ -280,10 +302,16 @@ class MainWindow(QMainWindow):
                 self.serial_reader = None
 
     def _show_serial_error(self, message: str) -> None:
+        """显示串口异常；message是底层串口库返回的错误信息。"""
         QMessageBox.critical(self, "串口异常", message)
         self.statusBar().showMessage(f"串口异常：{message}")
 
     def _accept_measurement(self, measurement: Measurement) -> None:
+        """处理一条已解析的仪表测量值。
+
+        参数measurement包含N·m值、方向、原始单位和状态；本方法负责实时显示、
+        拒绝超载数据，并把有效读数分配到当前或下一同方向测试点。
+        """
         self.live_value.setText(f"{measurement.value_nm:.3f} N·m")
         mode = "峰值" if measurement.peak_mode else "跟踪"
         self.live_meta.setText(f"{measurement.direction.label} · 原始 {measurement.value:g} {measurement.unit} · {mode} · {measurement.range_code}档")
@@ -300,6 +328,7 @@ class MainWindow(QMainWindow):
         self._refresh_table()
 
     def _simulate_measurement(self) -> None:
+        """生成接近标称值的模拟读数，供没有真实仪表时演示和调试。"""
         selected = self.table.currentRow()
         candidates = [
             (index, point) for index, point in enumerate(self.session.points)
@@ -320,6 +349,7 @@ class MainWindow(QMainWindow):
         self._accept_measurement(measurement)
 
     def _rebuild_session(self) -> None:
+        """解析用户输入的测试点并重新创建双方向测试会话。"""
         if any(point.measurements for point in self.session.points):
             answer = QMessageBox.question(self, "重建测试点", "重建会清空当前测量数据，是否继续？")
             if answer != QMessageBox.StandardButton.Yes:
@@ -347,6 +377,10 @@ class MainWindow(QMainWindow):
         self._refresh_table()
 
     def _parse_test_points(self) -> list[float]:
+        """把测试点文本解析成浮点数列表。
+
+        支持中文/英文逗号、分号和空格；格式错误时抛出带中文提示的ValueError。
+        """
         parts = [part for part in re.split(r"[，,;；\s]+", self.test_points_edit.text().strip()) if part]
         if not parts:
             raise ValueError("请输入至少一个测试点，例如：20, 60, 100")
@@ -356,12 +390,14 @@ class MainWindow(QMainWindow):
             raise ValueError("测试点只能填写数字，并用逗号或空格分隔") from exc
 
     def _undo_reading(self) -> None:
+        """删除当前选中测试点最近一次采集值。"""
         row = self.table.currentRow()
         if row >= 0:
             self.session.points[row].remove_last()
             self._refresh_table()
 
     def _refresh_table(self) -> None:
+        """根据内存中的TestSession重绘读数、计算结果、颜色和总判定。"""
         self.table.setRowCount(len(self.session.points))
         accuracy = self.accuracy_spin.value() if hasattr(self, "accuracy_spin") else 1.0
         for row, point in enumerate(self.session.points):
@@ -389,6 +425,7 @@ class MainWindow(QMainWindow):
         self.overall_label.style().polish(self.overall_label)
 
     def _metadata(self) -> TestMetadata:
+        """读取界面输入框并组装成可保存和导出的TestMetadata对象。"""
         return TestMetadata(
             company=self.fields["company"].text().strip(),
             model=self.fields["model"].text().strip(),
@@ -408,11 +445,17 @@ class MainWindow(QMainWindow):
         )
 
     def _repository(self) -> TestRepository:
+        """按需连接MySQL并返回可复用的仓储对象；首次调用时自动建表。"""
         if self.repository is None:
             self.repository = TestRepository(create_session_factory(self.config.database.url))
         return self.repository
 
     def _save_record(self) -> None:
+        """响应“保存到MySQL”按钮。
+
+        先校验出厂编号和测试点；未采满时询问是否保存为待测试；
+        然后调用仓储事务新增完整历史记录，成功后保存系统编号，失败时显示真实错误。
+        """
         metadata = self._metadata()
         if not metadata.factory_number:
             QMessageBox.warning(self, "保存", "请填写出厂编号。")
@@ -436,6 +479,7 @@ class MainWindow(QMainWindow):
         QMessageBox.information(self, "保存成功", f"系统编号：{self.last_system_number}")
 
     def _load_history(self) -> None:
+        """按搜索词查询最近100条MySQL记录并填充历史表格。"""
         try:
             records = self._repository().recent(keyword=self.history_keyword.text().strip())
         except Exception as exc:
@@ -448,6 +492,7 @@ class MainWindow(QMainWindow):
                 self.history_table.setItem(row, column, QTableWidgetItem(value))
 
     def _export_certificate(self) -> None:
+        """选择保存路径，用证书Word模板生成新文件。"""
         template = self.config.paths.template_dir / "证书模板.docx"
         if not template.exists():
             QMessageBox.warning(self, "模板缺失", f"未找到：{template}")
@@ -462,6 +507,7 @@ class MainWindow(QMainWindow):
         QMessageBox.information(self, "导出完成", filename)
 
     def _export_raw_record(self) -> None:
+        """选择保存路径，用原始记录Word模板生成新文件。"""
         template = self.config.paths.template_dir / "原始记录模板.docx"
         if not template.exists():
             QMessageBox.warning(self, "模板缺失", f"未找到：{template}")
@@ -476,6 +522,7 @@ class MainWindow(QMainWindow):
         QMessageBox.information(self, "导出完成", filename)
 
     def _export_excel(self) -> None:
+        """选择保存路径，把当前测试点明细导出为xlsx工作簿。"""
         metadata = self._metadata()
         system_number = self.last_system_number or "未保存"
         default = self.config.paths.report_dir / safe_report_name("测试记录", metadata.factory_number, ".xlsx")
@@ -487,9 +534,11 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _format(value: float | None) -> str:
+        """将表格数值格式化为最多3位小数；None显示为空字符串。"""
         return "" if value is None else f"{value:.3f}".rstrip("0").rstrip(".")
 
     def closeEvent(self, event) -> None:
+        """窗口关闭事件：先停止串口后台线程，再允许Qt退出。"""
         if self.serial_reader:
             self.serial_reader.stop()
         event.accept()

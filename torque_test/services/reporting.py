@@ -14,6 +14,11 @@ from ..domain.session import TestMetadata, TestSession
 
 
 def replace_docx_placeholders(template: Path, output: Path, replacements: dict[str, str]) -> Path:
+    """从Word模板副本生成报告并替换占位符。
+
+    template为只读模板，output为新报告路径，replacements为“占位符→文本”字典；
+    返回生成文件路径，原模板不会被修改。
+    """
     output.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(template, output)
     document = Document(output)
@@ -24,6 +29,11 @@ def replace_docx_placeholders(template: Path, output: Path, replacements: dict[s
 
 
 def export_record_workbook(output: Path, metadata: TestMetadata, session: TestSession, system_number: str) -> Path:
+    """导出Excel测试记录。
+
+    output为xlsx输出路径，metadata为基本资料，session为测试结果，system_number为系统编号；
+    每个测试点输出一行，并设置表头、边框、数字格式、列宽和冻结行。
+    """
     output.parent.mkdir(parents=True, exist_ok=True)
     workbook = Workbook()
     sheet = workbook.active
@@ -61,6 +71,7 @@ def export_record_workbook(output: Path, metadata: TestMetadata, session: TestSe
 
 
 def build_certificate_replacements(metadata: TestMetadata, session: TestSession, system_number: str) -> dict[str, str]:
+    """把业务数据转换成“证书模板占位符→显示文本”的字典。"""
     points = [p for p in session.points if p.direction is Direction.CLOCKWISE]
     result = {
         "$SysNumber$": system_number,
@@ -93,6 +104,7 @@ def build_certificate_replacements(metadata: TestMetadata, session: TestSession,
 
 
 def build_raw_record_replacements(metadata: TestMetadata, session: TestSession, system_number: str) -> dict[str, str]:
+    """把双方向测试数据转换成“原始记录模板占位符→显示文本”的字典。"""
     display_resolution = metadata.resolution / metadata.range_max * 100 if metadata.range_max else 0
     result = {
         "$SysNumber$": system_number,
@@ -129,6 +141,7 @@ def build_raw_record_replacements(metadata: TestMetadata, session: TestSession, 
 
 
 def _all_paragraphs(document: Document):
+    """遍历Word正文、表格、页眉和页脚中的全部段落。"""
     for paragraph in document.paragraphs:
         yield paragraph
     for table in document.tables:
@@ -145,6 +158,7 @@ def _all_paragraphs(document: Document):
 
 
 def _replace_across_runs(paragraph, replacements: dict[str, str]) -> None:
+    """替换可能被Word拆分到多个run中的占位符，同时保留周围格式。"""
     for placeholder, value in replacements.items():
         while paragraph.runs:
             full_text = "".join(run.text for run in paragraph.runs)
@@ -176,9 +190,14 @@ def _replace_across_runs(paragraph, replacements: dict[str, str]) -> None:
 
 
 def _number(value: float | None) -> str:
+    """把数值格式化为最多3位小数，并去掉无意义的末尾0。"""
     return "" if value is None else f"{value:.3f}".rstrip("0").rstrip(".")
 
 
 def safe_report_name(prefix: str, factory_number: str, suffix: str) -> str:
+    """生成不含Windows非法文件名字符的报告名称。
+
+    prefix为文件类型，factory_number为出厂编号，suffix为扩展名（如.docx）。
+    """
     cleaned = "".join(char if char not in '\\/:*?\"<>|' else "_" for char in factory_number)
     return f"{prefix}_{cleaned or '未编号'}_{datetime.now():%Y%m%d_%H%M%S}{suffix}"

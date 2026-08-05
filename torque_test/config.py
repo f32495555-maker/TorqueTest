@@ -9,6 +9,12 @@ import tomllib
 
 @dataclass(frozen=True)
 class DatabaseConfig:
+    """MySQL数据库连接配置。
+
+    字段说明：host为服务器地址，port为端口，name为数据库名，user/password为账号密码，
+    charset为连接字符集。配置对象设为只读，防止程序运行中被意外修改。
+    """
+
     host: str = "127.0.0.1"
     port: int = 3306
     name: str = "torque_test"
@@ -18,6 +24,7 @@ class DatabaseConfig:
 
     @property
     def url(self) -> str:
+        """生成SQLAlchemy使用的MySQL连接地址，并对账号密码中的特殊字符转义。"""
         from urllib.parse import quote_plus
 
         return (
@@ -28,6 +35,8 @@ class DatabaseConfig:
 
 @dataclass(frozen=True)
 class SerialConfig:
+    """仪表串口参数；V1协议默认使用9600、8N1。"""
+
     protocol: str = "V1"
     baudrate: int = 9600
     bytesize: int = 8
@@ -38,6 +47,12 @@ class SerialConfig:
 
 @dataclass(frozen=True)
 class TestConfig:
+    """测试规则配置。
+
+    reading_count是每个测试点的读数次数；error_formula指定相对误差公式；
+    direction_inverted控制是否颠倒顺逆时针；reject_overload控制是否拒收超载数据。
+    """
+
     reading_count: int = 3
     error_formula: str = "legacy_average"
     direction_inverted: bool = False
@@ -46,12 +61,16 @@ class TestConfig:
 
 @dataclass(frozen=True)
 class PathConfig:
+    """模板目录和报告输出目录。"""
+
     template_dir: Path
     report_dir: Path
 
 
 @dataclass(frozen=True)
 class AppConfig:
+    """程序总配置对象，集中保存数据库、串口、测试规则和文件路径。"""
+
     database: DatabaseConfig
     serial: SerialConfig
     test: TestConfig
@@ -61,6 +80,17 @@ class AppConfig:
 
 
 def load_config(path: Path | None = None) -> AppConfig:
+    """读取程序配置。
+
+    参数：
+        path: 可选的TOML配置文件路径；不传时读取项目目录下的config.toml。
+
+    返回：
+        解析并规范化路径后的AppConfig对象。
+
+    说明：
+        TORQUE_DB_*环境变量优先于配置文件，便于部署时隐藏数据库密码。
+    """
     frozen = bool(getattr(sys, "frozen", False))
     base_dir = Path(sys.executable).resolve().parent if frozen else Path(__file__).resolve().parent.parent
     resource_dir = Path(getattr(sys, "_MEIPASS", base_dir)) if frozen else base_dir

@@ -1,6 +1,8 @@
 # 扭力计测试工具
 
-面向 LN2000 型仪表的 Windows 本地桌面测试工具。程序通过 RS232 接收测量值，自动完成顺/逆时针三点测试、计算判定、MySQL 历史保存和报告导出。
+面向 LN2000 型仪表的 Windows 本地桌面测试工具。程序通过 RS232 接收测量值，按用户自定义测试点完成顺/逆时针测试、计算判定、MySQL 历史保存和报告导出。
+
+源码中的类、方法、参数和数据库字段均配有中文注释；集中说明见 `docs/代码与数据库中文说明.md`。
 
 ## 当前版本功能
 
@@ -42,13 +44,22 @@ copy config.example.toml config.toml
 
 样例 SQL 创建的账号密码是 `torque_app / TorqueTest@2026`，应在正式部署前修改 `scripts/init_mysql.sql` 和 `config.toml` 中的密码。
 
-双击运行：
+首次运行不要直接执行 `python -m torque_test.main`，因为系统Python通常没有项目依赖。
+在项目根目录双击：
 
 ```text
-scripts\run_windows.bat
+start_windows.bat
 ```
 
-脚本会创建 `.venv`、安装依赖并启动程序。程序只访问本机 MySQL，不需要互联网。
+脚本会自动创建 `.venv`、检测并安装PySide6等依赖、复制配置并启动程序。首次安装依赖需要互联网，之后运行不需要互联网。
+
+如果目标电脑不能联网，先在一台能联网的Windows电脑运行：
+
+```text
+scripts\download_windows_wheels.bat
+```
+
+然后把包含 `wheels` 目录的整个项目复制到目标电脑，再双击 `start_windows.bat`。
 
 需要生成可复制到其他电脑的绿色版本时，在 Windows 上运行：
 
