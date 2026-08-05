@@ -13,9 +13,8 @@ QLabel#statusPending, QLabel#statusGood, QLabel#statusBad { border-radius: 14px;
 QLabel#statusPending { background: #fff2cc; color: #7f6000; }
 QLabel#statusGood { background: #d9ead3; color: #274e13; }
 QLabel#statusBad { background: #f4cccc; color: #990000; }
-QTableWidget { background: white; alternate-background-color: #f8fafc; border: 1px solid #dce2e8; border-radius: 6px; gridline-color: #e5e9ed; selection-background-color: #d9eaf7; selection-color: #1f2937; }
-QHeaderView::section { background: #234e70; color: white; border: none; border-right: 1px solid #50749a; padding: 9px; font-weight: 600; }
+QTableWidget { background: white; alternate-background-color: #f8fafc; border: 1px solid #7f8f9f; border-radius: 4px; gridline-color: #9aa8b5; selection-background-color: #d9eaf7; selection-color: #1f2937; }
+QHeaderView::section { background: #234e70; color: white; border: none; border-right: 1px solid #8fa6ba; border-bottom: 1px solid #17365d; padding: 9px; font-weight: 600; }
 QTabWidget::pane { border: none; }
 QTabBar::tab { background: #dfe6ec; padding: 10px 24px; margin-right: 2px; }
 QTabBar::tab:selected { background: #234e70; color: white; }
-
