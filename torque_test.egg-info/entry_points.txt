@@ -1,0 +1,2 @@
+[console_scripts]
+torque-test = torque_test.main:main

@@ -1,0 +1,25 @@
+[database]
+host = "127.0.0.1"
+port = 3306
+name = "torque_test"
+user = "torque_app"
+password = "TorqueTest@2026"
+charset = "utf8mb4"
+
+[serial]
+protocol = "V1"
+baudrate = 9600
+bytesize = 8
+stopbits = 1
+parity = "N"
+command_mode = true
+
+[test]
+reading_count = 3
+error_formula = "legacy_average"
+direction_inverted = false
+reject_overload = true
+
+[paths]
+template_dir = "templates"
+report_dir = "reports"

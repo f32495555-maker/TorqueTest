@@ -1,0 +1,11 @@
+PySide6-Essentials<7,>=6.8
+pyserial<4,>=3.5
+SQLAlchemy<3,>=2.0
+PyMySQL<2,>=1.1
+python-docx<2,>=1.1
+openpyxl<4,>=3.1
+
+[dev]
+pytest<9,>=8
+pytest-cov<7,>=5
+pyinstaller<7,>=6
