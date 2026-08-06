@@ -1,24 +1,27 @@
 @echo off
 setlocal
-chcp 65001 >nul
 cd /d "%~dp0\.."
 
 where py >nul 2>nul
-if errorlevel 1 (
-  echo 请先安装64位Python 3.12。
-  pause
-  exit /b 1
-)
+if errorlevel 1 goto :python_missing
 
 if not exist wheels mkdir wheels
 del /q wheels\READY >nul 2>nul
 py -3.12 -m pip download --only-binary=:all: --dest wheels -r requirements.txt
-if errorlevel 1 (
-  echo 下载失败，wheels目录尚未准备完成。
-  pause
-  exit /b 1
-)
+if errorlevel 1 goto :download_failed
+
 echo ready>wheels\READY
-echo 离线依赖已经保存到wheels目录。复制整个项目后可在无网络电脑安装。
+echo Offline packages are ready in the wheels directory.
 pause
 endlocal
+exit /b 0
+
+:python_missing
+echo ERROR: Install 64-bit Python 3.12 first.
+pause
+exit /b 1
+
+:download_failed
+echo ERROR: Failed to download one or more packages.
+pause
+exit /b 1

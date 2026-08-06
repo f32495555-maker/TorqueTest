@@ -1,63 +1,89 @@
 @echo off
 setlocal
-chcp 65001 >nul
 cd /d "%~dp0\.."
 
-echo [1/4] 检查Python虚拟环境...
+echo [1/4] Checking Python virtual environment...
+if exist ".venv\Scripts\python.exe" (
+  .venv\Scripts\python.exe -c "import sys" >nul 2>nul
+  if errorlevel 1 (
+    echo Existing .venv is invalid and will be recreated...
+    rmdir /s /q ".venv"
+  )
+)
 if not exist ".venv\Scripts\python.exe" (
   where py >nul 2>nul
-  if errorlevel 1 (
-    echo.
-    echo 错误：没有找到Python启动器。
-    echo 请先安装64位Python 3.12，并在安装时勾选“Add Python to PATH”。
-    echo 下载地址：https://www.python.org/downloads/windows/
-    pause
-    exit /b 1
-  )
+  if errorlevel 1 goto :python_missing
 
   py -3.12 -c "import sys" >nul 2>nul
   if errorlevel 1 (
-    echo 未检测到Python 3.12，尝试使用电脑上的其他Python 3版本...
+    echo Python 3.12 was not found. Trying another Python 3 version...
     py -3 -m venv .venv
   ) else (
     py -3.12 -m venv .venv
   )
-  if errorlevel 1 (
-    echo 错误：创建虚拟环境失败。
-    pause
-    exit /b 1
-  )
+  if errorlevel 1 goto :venv_failed
 )
 
-echo [2/4] 检查PySide6和项目依赖...
+echo [2/4] Checking application dependencies...
 .venv\Scripts\python.exe -c "import PySide6, serial, sqlalchemy, pymysql, docx, openpyxl" >nul 2>nul
 if errorlevel 1 (
-  echo 首次运行需要安装依赖，请稍候...
+  echo Installing dependencies. Please wait...
   .venv\Scripts\python.exe -m pip install --upgrade pip
+  if errorlevel 1 goto :dependency_failed
+
   if exist "wheels\READY" (
-    echo 使用项目内的离线依赖包安装...
+    echo Installing from the local wheels directory...
     .venv\Scripts\python.exe -m pip install --no-index --find-links wheels -r requirements.txt
   ) else (
-    echo 从互联网下载依赖包...
+    echo Downloading dependencies from the Internet...
     .venv\Scripts\python.exe -m pip install -r requirements.txt
   )
-  if errorlevel 1 (
-    echo.
-    echo 错误：依赖安装失败，请检查网络、代理或杀毒软件，然后重新运行本文件。
-    pause
-    exit /b 1
-  )
+  if errorlevel 1 goto :dependency_failed
 )
 
-echo [3/4] 检查配置文件...
+echo [3/4] Checking configuration...
 if not exist "config.toml" copy "config.example.toml" "config.toml" >nul
+if not exist "config.toml" goto :config_failed
 
-echo [4/4] 启动扭力计测试工具...
+echo [4/4] Starting TorqueTest...
 .venv\Scripts\python.exe -m torque_test.main
-if errorlevel 1 (
-  echo.
-  echo 程序异常退出，请把上面的完整错误信息发给开发人员。
-  pause
-  exit /b 1
-)
+if errorlevel 1 goto :application_failed
+goto :success
+
+:python_missing
+echo.
+echo ERROR: Python Launcher was not found.
+echo Install 64-bit Python 3.12 and enable Add Python to PATH.
+echo https://www.python.org/downloads/windows/
+pause
+exit /b 1
+
+:venv_failed
+echo.
+echo ERROR: Failed to create the .venv directory.
+pause
+exit /b 1
+
+:dependency_failed
+echo.
+echo ERROR: Failed to install dependencies.
+echo Check the Internet connection, proxy, antivirus, and pip error above.
+pause
+exit /b 1
+
+:config_failed
+echo.
+echo ERROR: Failed to create config.toml.
+pause
+exit /b 1
+
+:application_failed
+echo.
+echo ERROR: TorqueTest stopped unexpectedly.
+echo Send the complete error output above to the developer.
+pause
+exit /b 1
+
+:success
 endlocal
+exit /b 0
