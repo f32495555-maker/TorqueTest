@@ -13,6 +13,9 @@ if errorlevel 1 goto :failed
   --clean ^
   --windowed ^
   --name TorqueTest ^
+  --icon "torque_test\assets\torque.ico" ^
+  --hidden-import pymysql ^
+  --hidden-import sqlalchemy.dialects.mysql.pymysql ^
   --add-data "templates;templates" ^
   --add-data "config.example.toml;." ^
   --add-data "torque_test\assets;torque_test\assets" ^

@@ -60,6 +60,14 @@ class PointResult:
         return (self.nominal - average) / denominator * 100
 
     @property
+    def maximum_error(self) -> float | None:
+        """返回三次读数中最大绝对偏差占测试点的百分比，结果始终为正数。"""
+        if not self.complete or self.nominal == 0:
+            return None
+        maximum_tolerance = max(abs(value - self.nominal) for value in self.readings)
+        return maximum_tolerance / abs(self.nominal) * 100
+
+    @property
     def repeatability(self) -> float | None:
         """计算重复性百分数；测试未完成或平均值为0时返回None。"""
         average = self.average
@@ -122,6 +130,8 @@ class TestMetadata:
     verifier: str = ""
     remarks: str = ""
     test_date: date = field(default_factory=date.today)
+    range_text: str = ""
+    resolution_text: str = ""
 
 
 class TestSession:

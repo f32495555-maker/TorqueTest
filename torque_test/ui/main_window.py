@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import date
 from pathlib import Path
 import random
+import re
 
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QColor, QPen
@@ -36,8 +37,8 @@ from ..database import TestRepository, create_session_factory
 from ..domain.protocol import Direction, Measurement
 from ..domain.session import PointResult, PointStatus, TestMetadata, TestSession
 from ..services.reporting import (
-    build_certificate_replacements,
     build_raw_record_replacements,
+    export_a5_certificate_pdf,
     export_record_workbook,
     replace_docx_placeholders,
     safe_report_name,
@@ -73,7 +74,10 @@ class MainWindow(QMainWindow):
     """扭力计测试工具主窗口，组织资料录入、串口采集、计算、保存和报告导出。"""
 
     # 单表前3行顺时针、后3行逆时针；测试点列默认空白且可编辑。
-    COLUMNS = ["方向", "测试点\n(N·m)", "第1次", "第2次", "第3次", "平均值", "相对误差\n(%)", "重复性\n(%)", "判定"]
+    COLUMNS = [
+        "方向", "测试点\n(N·m)", "第1次", "第2次", "第3次", "平均值",
+        "相对误差\n(%)", "最大误差\n(%)", "重复性\n(%)", "判定",
+    ]
     POINT_ROW_COUNT = 3
     READING_COUNT = 3
 
@@ -126,10 +130,7 @@ class MainWindow(QMainWindow):
         title_row = QHBoxLayout()
         title = QLabel("扭力扳手测试")
         title.setObjectName("pageTitle")
-        subtitle = QLabel("LN2000 · RS232 · 本地数据管理")
-        subtitle.setObjectName("subtitle")
         title_row.addWidget(title)
-        title_row.addWidget(subtitle)
         title_row.addStretch()
         self.overall_label = QLabel("待测试")
         self.overall_label.setObjectName("statusPending")
@@ -149,10 +150,10 @@ class MainWindow(QMainWindow):
         demo_button.clicked.connect(self._simulate_measurement)
         undo_button = QPushButton("撤销当前点末次数据")
         undo_button.clicked.connect(self._undo_reading)
-        save_button = QPushButton("保存到 MySQL")
+        save_button = QPushButton("保存")
         save_button.setObjectName("primaryButton")
         save_button.clicked.connect(self._save_record)
-        certificate_button = QPushButton("生成证书 Word")
+        certificate_button = QPushButton("生成证书 PDF")
         certificate_button.clicked.connect(self._export_certificate)
         raw_record_button = QPushButton("生成原始记录 Word")
         raw_record_button.clicked.connect(self._export_raw_record)
@@ -185,23 +186,23 @@ class MainWindow(QMainWindow):
         table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        table.horizontalHeader().setSectionResizeMode(8, QHeaderView.ResizeMode.ResizeToContents)
+        table.horizontalHeader().setSectionResizeMode(9, QHeaderView.ResizeMode.ResizeToContents)
         table.setItemDelegate(DirectionSeparatorDelegate(table))
         table.cellChanged.connect(self._test_point_changed)
         return table
 
     def _build_metadata_group(self) -> QGroupBox:
-        """创建被测器具、标准器和环境信息输入区域。"""
-        box = QGroupBox("被测器具与环境信息")
+        """创建器具、校准仪器和环境信息输入区域。"""
+        box = QGroupBox()
         grid = QGridLayout(box)
         # fields用英文键定位输入框，保存时再转换成TestMetadata中文业务含义。
         self.fields: dict[str, QLineEdit] = {}
         definitions = [
             ("company", "委托单位"), ("factory_number", "出厂编号"),
-            ("model", "型号"), ("specifications", "规格"),
-            ("manufacturer", "制造单位"), ("standard_name", "标准器名称"),
-            ("standard_number", "标准器编号"), ("certificate_number", "证书编号"),
-            ("test_place", "测试地点"), ("tester", "检定员"),
+            ("model", "型号"), ("specifications", "类型"),
+            ("manufacturer", "制造单位"), ("standard_name", "校准仪器名称"),
+            ("standard_number", "校准仪器编号"), ("certificate_number", "证书编号"),
+            ("test_place", "测试地点"), ("tester", "测试员"),
             ("temperature", "温度"), ("humidity", "湿度"),
         ]
         for index, (name, label) in enumerate(definitions):
@@ -214,25 +215,20 @@ class MainWindow(QMainWindow):
             grid.addWidget(widget, row, column + 1)
 
         row = 4
-        self.range_spin = QDoubleSpinBox()
-        self.range_spin.setRange(0.001, 1_000_000)
-        self.range_spin.setValue(100)
-        self.range_spin.setSuffix(" N·m")
-        self.range_spin.setDecimals(3)
-        self.resolution_spin = QDoubleSpinBox()
-        self.resolution_spin.setRange(0.000001, 1000)
-        self.resolution_spin.setValue(0.01)
-        self.resolution_spin.setDecimals(6)
+        self.range_edit = QLineEdit("100N·m")
+        self.range_edit.setPlaceholderText("例如：0～100N·m")
+        self.resolution_edit = QLineEdit("0.01 N·m")
+        self.resolution_edit.setPlaceholderText("例如：0.01 N·m")
         self.accuracy_spin = QDoubleSpinBox()
         self.accuracy_spin.setRange(0.001, 100)
         self.accuracy_spin.setValue(1.0)
         self.accuracy_spin.setSuffix(" %")
         self.accuracy_spin.setDecimals(3)
-        grid.addWidget(QLabel("测量上限"), row, 0)
-        grid.addWidget(self.range_spin, row, 1)
+        grid.addWidget(QLabel("量程"), row, 0)
+        grid.addWidget(self.range_edit, row, 1)
         grid.addWidget(QLabel("分度值"), row, 2)
-        grid.addWidget(self.resolution_spin, row, 3)
-        grid.addWidget(QLabel("准确度等级"), row, 4)
+        grid.addWidget(self.resolution_edit, row, 3)
+        grid.addWidget(QLabel("仪器精度"), row, 4)
         grid.addWidget(self.accuracy_spin, row, 5)
         return box
 
@@ -248,7 +244,6 @@ class MainWindow(QMainWindow):
         self.connect_button.clicked.connect(self._toggle_serial)
         connection.addWidget(QLabel("串口"))
         connection.addWidget(self.port_combo, 1)
-        connection.addWidget(QLabel("9600 8N1"))
         connection.addWidget(refresh)
         connection.addWidget(self.connect_button)
         layout.addLayout(connection)
@@ -264,13 +259,13 @@ class MainWindow(QMainWindow):
         return box
 
     def _build_history_tab(self) -> QWidget:
-        """创建按出厂编号或委托单位查询MySQL历史记录的页面。"""
+        """创建按出厂编号或委托单位查询历史记录的页面。"""
         page = QWidget()
         layout = QVBoxLayout(page)
         search_row = QHBoxLayout()
         self.history_keyword = QLineEdit()
         self.history_keyword.setPlaceholderText("输入出厂编号或委托单位")
-        button = QPushButton("从 MySQL 查询")
+        button = QPushButton("查询")
         button.clicked.connect(self._load_history)
         search_row.addWidget(self.history_keyword, 1)
         search_row.addWidget(button)
@@ -307,7 +302,7 @@ class MainWindow(QMainWindow):
             return
         port = self.port_combo.currentText()
         if not port or port == "未发现串口":
-            QMessageBox.warning(self, "串口", "没有可用串口，请检查USB转RS232设备。")
+            QMessageBox.warning(self, "串口", "没有可用串口，请检查USB串口设备。")
             return
         self.serial_reader = SerialReader(
             port, self.config.serial.baudrate,
@@ -433,8 +428,9 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "测试点", f"{direction.label}测试点不能重复。")
             self._restore_point_text(direction, local_row, old_point)
             return
-        if nominal > self.range_spin.value():
-            answer = QMessageBox.question(self, "测试点超过量程", "该测试点大于当前测量上限，仍然使用吗？")
+        range_max = self._numeric_from_text(self.range_edit.text())
+        if range_max > 0 and nominal > range_max:
+            answer = QMessageBox.question(self, "测试点超过量程", "该测试点大于当前量程上限，仍然使用吗？")
             if answer != QMessageBox.StandardButton.Yes:
                 self._restore_point_text(direction, local_row, old_point)
                 return
@@ -498,6 +494,7 @@ class MainWindow(QMainWindow):
                 values.extend([
                     self._format(point.average) if complete else "",
                     self._format(point.relative_error(self.session.error_formula)) if complete else "",
+                    self._format(point.maximum_error) if complete else "",
                     self._format(point.repeatability) if complete else "",
                     status.value if status else "",
                 ])
@@ -512,7 +509,7 @@ class MainWindow(QMainWindow):
                         flags |= Qt.ItemFlag.ItemIsEditable
                         item.setBackground(QColor("#DDEBF7"))
                     item.setFlags(flags)
-                    if column == 8 and status is not None:
+                    if column == 9 and status is not None:
                         color = {
                             PointStatus.QUALIFIED: "#D9EAD3",
                             PointStatus.UNQUALIFIED: "#F4CCCC",
@@ -529,13 +526,18 @@ class MainWindow(QMainWindow):
 
     def _metadata(self) -> TestMetadata:
         """读取界面输入框并组装成可保存和导出的TestMetadata对象。"""
+        range_text = self.range_edit.text().strip()
+        resolution_text = self.resolution_edit.text().strip()
         return TestMetadata(
             company=self.fields["company"].text().strip(),
             model=self.fields["model"].text().strip(),
             specifications=self.fields["specifications"].text().strip(),
             factory_number=self.fields["factory_number"].text().strip(),
             manufacturer=self.fields["manufacturer"].text().strip(),
-            range_max=self.range_spin.value(), resolution=self.resolution_spin.value(),
+            range_max=self._numeric_from_text(range_text),
+            resolution=self._numeric_from_text(resolution_text, prefer_max=False),
+            range_text=range_text,
+            resolution_text=resolution_text,
             accuracy_level=self.accuracy_spin.value(),
             standard_name=self.fields["standard_name"].text().strip(),
             standard_number=self.fields["standard_number"].text().strip(),
@@ -547,6 +549,15 @@ class MainWindow(QMainWindow):
             test_date=date.today(),
         )
 
+    @staticmethod
+    def _numeric_from_text(text: str, *, prefer_max: bool = True) -> float:
+        """从自由文本提取数值；范围连接符不作为负号，量程取最大值。"""
+        matches = re.findall(r"(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?", text)
+        values = [float(value) for value in matches]
+        if not values:
+            return 0.0
+        return max(values) if prefer_max else values[0]
+
     def _repository(self) -> TestRepository:
         """按需连接MySQL并返回可复用的仓储对象；首次调用时自动建表。"""
         if self.repository is None:
@@ -554,7 +565,7 @@ class MainWindow(QMainWindow):
         return self.repository
 
     def _save_record(self) -> None:
-        """响应“保存到MySQL”按钮。
+        """响应“保存”按钮。
 
         先校验出厂编号和测试点；未采满时询问是否保存为待测试；
         然后调用仓储事务新增完整历史记录，成功后保存系统编号，失败时显示真实错误。
@@ -577,16 +588,16 @@ class MainWindow(QMainWindow):
         try:
             self.last_system_number = self._repository().save(metadata, self.session)
         except Exception as exc:
-            QMessageBox.critical(self, "MySQL保存失败", f"无法保存到MySQL：\n{exc}\n\n请检查 config.toml 和数据库服务。")
+            QMessageBox.critical(self, "保存失败", f"无法保存数据：\n{exc}\n\n请检查数据服务配置。")
             return
         QMessageBox.information(self, "保存成功", f"系统编号：{self.last_system_number}")
 
     def _load_history(self) -> None:
-        """按搜索词查询最近100条MySQL记录并填充历史表格。"""
+        """按搜索词查询最近100条历史记录并填充表格。"""
         try:
             records = self._repository().recent(keyword=self.history_keyword.text().strip())
         except Exception as exc:
-            QMessageBox.critical(self, "MySQL查询失败", str(exc))
+            QMessageBox.critical(self, "查询失败", str(exc))
             return
         self.history_table.setRowCount(len(records))
         for row, record in enumerate(records):
@@ -595,18 +606,22 @@ class MainWindow(QMainWindow):
                 self.history_table.setItem(row, column, QTableWidgetItem(value))
 
     def _export_certificate(self) -> None:
-        """选择保存路径，用证书Word模板生成新文件。"""
-        template = self.config.paths.template_dir / "证书模板.docx"
+        """选择保存路径，按参考版式生成单页A5横向检测证书PDF。"""
+        template = self.config.paths.template_dir / "证书模板_A5.pdf"
         if not template.exists():
             QMessageBox.warning(self, "模板缺失", f"未找到：{template}")
             return
         metadata = self._metadata()
         system_number = self.last_system_number or "未保存"
-        default = self.config.paths.report_dir / safe_report_name("证书", metadata.factory_number, ".docx")
-        filename, _ = QFileDialog.getSaveFileName(self, "保存证书", str(default), "Word文档 (*.docx)")
+        default = self.config.paths.report_dir / safe_report_name("检测证书", metadata.factory_number, ".pdf")
+        filename, _ = QFileDialog.getSaveFileName(self, "保存A5检测证书", str(default), "PDF文档 (*.pdf)")
         if not filename:
             return
-        replace_docx_placeholders(template, Path(filename), build_certificate_replacements(metadata, self.session, system_number))
+        try:
+            export_a5_certificate_pdf(Path(filename), template, metadata, self.session, system_number)
+        except Exception as exc:
+            QMessageBox.critical(self, "证书导出失败", str(exc))
+            return
         QMessageBox.information(self, "导出完成", filename)
 
     def _export_raw_record(self) -> None:

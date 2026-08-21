@@ -13,14 +13,14 @@
 - 顺时针和逆时针位于同一张实线网格表中，前3行为顺时针、后3行为逆时针；测试点默认空白，可只填写需要测试的1～3个点，每点采集三次。
 - 自动计算平均值、相对误差和重复性，双方向参与总判定。
 - MySQL 保存完整测试记录和每一次原始串口数据，不覆盖同一出厂编号的历史。
-- Word 证书模板填充、Excel 测试记录导出。
+- 严格按参考版式生成210×148 mm横向A5检测证书PDF，并支持Word原始记录和Excel测试记录导出。
 - 内置模拟读数，未连接仪表时也能演示流程。
 
 ## 目录
 
 ```text
 torque_test/               Python程序
-templates/                 原始Word/Excel模板
+templates/                 A5证书PDF、原始记录Word和Excel模板
 scripts/init_mysql.sql     MySQL初始化脚本
 scripts/run_windows.bat    Windows首次安装及启动
 scripts/build_windows.bat  Windows绿色版打包
@@ -92,8 +92,25 @@ cp config.example.toml config.toml
 4. 在总表对应方向区域直接双击测试点单元格，填写需要测试的1～3个标称值；其余行保持空白。
 5. 选中测试点，对扭力扳手施加载荷后按仪表【打印】键。
 6. 第一次、第二次和第三次打印依次填入对应列；第三次完成后计算平均值、相对误差、重复性和判定。
+7. 点击“生成证书 PDF”，软件把界面资料和顺时针3次仪表读数写入单页A5证书。
 
 连续输出模式约 30 帧/秒，不建议用于逐点人工检定。后续版本会加入连续模式采样节流。
+
+## 独立串口诊断
+
+Windows双击：
+
+```text
+serial_diagnostic_windows.bat
+```
+
+也可以在命令行指定COM口：
+
+```bat
+.venv\Scripts\python.exe serial_diagnostic.py --port COM3 --baudrate 9600 --duration 15
+```
+
+诊断工具会分别判断串口能否打开、是否收到字节、V1协议是否有效，并把原始十六进制报文和结论保存到`logs\serial_diagnostic_时间.txt`。如果数据具有`55 55 ... AA AA`的15字节特征，会提示疑似V2协议。
 
 ## 计算公式
 

@@ -2,15 +2,30 @@ from __future__ import annotations
 
 from copy import copy
 from datetime import datetime
+from io import BytesIO
+import os
 from pathlib import Path
+import re
 import shutil
+import sys
 
 from docx import Document
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from pypdf import PdfReader, PdfWriter
+from reportlab.lib.colors import white
+from reportlab.lib.pagesizes import A5, landscape
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.pdfgen import canvas
 
 from ..domain.protocol import Direction
 from ..domain.session import TestMetadata, TestSession
+
+
+A5_LANDSCAPE = landscape(A5)
+CERTIFICATE_FONT = "TorqueCertificateChinese"
 
 
 def replace_docx_placeholders(template: Path, output: Path, replacements: dict[str, str]) -> Path:
@@ -38,7 +53,7 @@ def export_record_workbook(output: Path, metadata: TestMetadata, session: TestSe
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "测试记录"
-    headers = ["序号", "系统编号", "单位", "出厂编号", "方向", "测试点(N·m)", "第1次", "第2次", "第3次", "平均值", "相对误差(%)", "重复性(%)", "判定", "测试日期"]
+    headers = ["序号", "系统编号", "单位", "出厂编号", "方向", "测试点(N·m)", "第1次", "第2次", "第3次", "平均值", "相对误差(%)", "最大误差(%)", "重复性(%)", "判定", "测试日期"]
     sheet.append(headers)
     for index, point in enumerate(session.points, start=1):
         readings = point.readings + [None] * (3 - len(point.readings))
@@ -47,6 +62,7 @@ def export_record_workbook(output: Path, metadata: TestMetadata, session: TestSe
             index, system_number, metadata.company, metadata.factory_number, point.direction.label,
             point.nominal, *readings[:3], point.average if complete else None,
             point.relative_error(session.error_formula) if complete else None,
+            point.maximum_error if complete else None,
             point.repeatability if complete else None,
             point.status(metadata.accuracy_level, session.error_formula).value, metadata.test_date,
         ])
@@ -61,15 +77,268 @@ def export_record_workbook(output: Path, metadata: TestMetadata, session: TestSe
             cell.border = Border(left=thin, right=thin, top=thin, bottom=thin)
             cell.alignment = copy(cell.alignment)
             cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-    for column, width in {"A": 7, "B": 24, "C": 18, "D": 16, "E": 10, "F": 14, "G": 12, "H": 12, "I": 12, "J": 12, "K": 15, "L": 13, "M": 10, "N": 13}.items():
+    for column, width in {"A": 7, "B": 24, "C": 18, "D": 16, "E": 10, "F": 14, "G": 12, "H": 12, "I": 12, "J": 12, "K": 15, "L": 15, "M": 13, "N": 10, "O": 13}.items():
         sheet.column_dimensions[column].width = width
     for row in range(2, sheet.max_row + 1):
-        for column in range(6, 13):
+        for column in range(6, 14):
             sheet.cell(row, column).number_format = "0.000"
-        sheet.cell(row, 14).number_format = "yyyy-mm-dd"
+        sheet.cell(row, 15).number_format = "yyyy-mm-dd"
     sheet.freeze_panes = "A2"
     workbook.save(output)
     return output
+
+
+def export_a5_certificate_pdf(
+    output: Path,
+    template: Path,
+    metadata: TestMetadata,
+    session: TestSession,
+    system_number: str,
+) -> Path:
+    """按参考版式生成单页A5横向检测证书PDF。
+
+    output为导出文件，template为从设计PDF提取的A5矢量底版；metadata提供界面输入值，
+    session提供顺时针测试点和仪表读数。system_number保留在PDF元数据中便于追溯。
+    """
+    if not template.exists():
+        raise FileNotFoundError(f"未找到A5证书模板：{template}")
+    _register_certificate_font()
+    overlay_stream = BytesIO()
+    layer = canvas.Canvas(overlay_stream, pagesize=A5_LANDSCAPE, pageCompression=1)
+    layer.setTitle(f"检测证书_{metadata.factory_number or system_number}")
+    layer.setAuthor(metadata.tester or "TorqueTest")
+    _draw_certificate_values(layer, metadata, session)
+    layer.showPage()
+    layer.save()
+    overlay_stream.seek(0)
+
+    background_reader = PdfReader(template)
+    if len(background_reader.pages) != 1:
+        raise ValueError("A5证书模板必须只有1页")
+    writer = PdfWriter(clone_from=template)
+    page = writer.pages[0]
+    page.merge_page(PdfReader(overlay_stream).pages[0])
+    output.parent.mkdir(parents=True, exist_ok=True)
+    writer.add_metadata({
+        "/Title": f"检测证书_{metadata.factory_number or system_number}",
+        "/Subject": f"系统编号：{system_number}",
+        "/Author": metadata.tester or "TorqueTest",
+    })
+    with output.open("wb") as stream:
+        writer.write(stream)
+    return output
+
+
+def _draw_certificate_values(layer: canvas.Canvas, metadata: TestMetadata, session: TestSession) -> None:
+    """在A5证书底版的固定坐标绘制界面数据和顺时针仪表读数。"""
+    layer.setFillColorRGB(0.12, 0.12, 0.12)
+    details = [
+        (metadata.model, 94, 292.5, 200),
+        (metadata.specifications or metadata.instrument_name, 94, 266.5, 200),
+        (metadata.factory_number, 405, 292.5, 155),
+        (_standard_device_text(metadata), 405, 266.5, 155),
+        (f"{_number(metadata.accuracy_level)}%", 405, 240.5, 155),
+    ]
+    for value, x, y, width in details:
+        _draw_fitted(layer, value, x, y, width, 9.5, minimum_size=6.5)
+    _draw_compact_torque_range(
+        layer,
+        metadata.range_text or f"{_number(metadata.range_max)}N·m",
+        94,
+        240.5,
+        200,
+        9.5,
+        minimum_size=6.5,
+    )
+
+    clockwise_points = [point for point in session.points if point.direction is Direction.CLOCKWISE][:3]
+    column_centers = (72.3, 176.8, 281.3, 385.5, 490.4)
+    row_baselines = (190.4, 163.5, 136.5)
+    for row, point in enumerate(clockwise_points):
+        readings = point.readings + [None, None, None]
+        maximum_error = point.maximum_error if point.complete else None
+        values = [point.nominal, readings[0], readings[1], readings[2], maximum_error]
+        for center, value in zip(column_centers, values):
+            _draw_centered(layer, _number(value), center, row_baselines[row], 9.3)
+
+    # 参考底版中的测试结果是固定文字；覆盖后根据软件判定动态写入。
+    layer.setFillColor(white)
+    layer.rect(20, 103.0, 510, 18.5, stroke=0, fill=1)
+    layer.rect(20, 50.0, 78, 21.0, stroke=0, fill=1)
+    layer.setFillColorRGB(0.12, 0.12, 0.12)
+    _draw_certificate_result(
+        layer,
+        _certificate_result_text(clockwise_points, metadata, session),
+        22,
+        108.0,
+        500,
+        9.3,
+        minimum_size=7.5,
+    )
+    _draw_fitted(layer, "测试员：", 24, 55.5, 65, 10.8, minimum_size=9)
+    _draw_fitted(layer, metadata.tester, 90, 55.5, 176, 9.5, minimum_size=7)
+    _draw_fitted(layer, metadata.test_date.strftime("%Y年%m月%d日"), 357, 55.5, 180, 9.5, minimum_size=7)
+
+
+def _standard_device_text(metadata: TestMetadata) -> str:
+    """组合标准器名称和编号，避免任一字段被遗漏。"""
+    if metadata.standard_name and metadata.standard_number:
+        return f"{metadata.standard_name}（{metadata.standard_number}）"
+    return metadata.standard_name or metadata.standard_number
+
+
+def _compact_torque_range(value: str) -> str:
+    """把量程末尾的扭矩单位规范为N·m，并去掉单位内部多余空格。"""
+    return re.sub(r"(?i)\s*N\s*[·•⋅.]?\s*M\b", "N·m", value.strip())
+
+
+def _draw_compact_torque_range(
+    layer: canvas.Canvas,
+    value: str,
+    x: float,
+    y: float,
+    max_width: float,
+    font_size: float,
+    *,
+    minimum_size: float,
+) -> None:
+    """绘制量程；保留N·m写法，并压缩中文字体给中点预留的过宽字距。"""
+    value = _compact_torque_range(value)
+    match = re.search(r"N·m$", value)
+    if not match:
+        _draw_fitted(layer, value, x, y, max_width, font_size, minimum_size=minimum_size)
+        return
+
+    prefix = value[:match.start()]
+    unit = match.group()
+    font = _active_certificate_font()
+    size = font_size
+    while size > minimum_size:
+        compact_spacing = -0.37 * size
+        width = (
+            pdfmetrics.stringWidth(prefix, font, size)
+            + pdfmetrics.stringWidth(unit, font, size)
+            + compact_spacing * (len(unit) - 1)
+        )
+        if width <= max_width:
+            break
+        size -= 0.25
+
+    text = layer.beginText(x, y)
+    text.setFont(font, size)
+    text.textOut(prefix)
+    text.setCharSpace(-0.37 * size)
+    text.textOut(unit)
+    text.setCharSpace(0)
+    layer.drawText(text)
+
+
+def _certificate_result_text(points, metadata: TestMetadata, session: TestSession) -> str:
+    """根据顺时针测试完成情况和判定生成证书结论。"""
+    if not points or any(not point.complete for point in points):
+        return "测试结果：测试数据尚未完成。"
+    qualified = all(
+        point.status(metadata.accuracy_level, session.error_formula).value == "合格"
+        for point in points
+    )
+    conclusion = "符合" if qualified else "不符合"
+    return f"测试结果：测量值{conclusion} ISO 6789、GB/T 15729 和 ASME B107.14M 标准要求。"
+
+
+def _draw_certificate_result(
+    layer: canvas.Canvas,
+    value: str,
+    x: float,
+    y: float,
+    max_width: float,
+    font_size: float,
+    *,
+    minimum_size: float,
+) -> None:
+    """中英文分别选用合适字体绘制证书结论，使标准编号间距和基线保持一致。"""
+    if not value:
+        return
+    chinese_font = _active_certificate_font()
+    latin_font = "Helvetica"
+    standards = re.compile(r"(ISO 6789|GB/T 15729|ASME B107\.14M)")
+    runs = [
+        (part, latin_font if standards.fullmatch(part) else chinese_font)
+        for part in standards.split(value)
+        if part
+    ]
+    size = font_size
+    while size > minimum_size and sum(pdfmetrics.stringWidth(text, font, size) for text, font in runs) > max_width:
+        size -= 0.25
+
+    text_object = layer.beginText(x, y)
+    for text, font in runs:
+        text_object.setFont(font, size)
+        text_object.textOut(text)
+    layer.drawText(text_object)
+
+
+def _register_certificate_font() -> None:
+    """注册可嵌入的中文无衬线字体；Windows优先使用微软雅黑。"""
+    if CERTIFICATE_FONT in pdfmetrics.getRegisteredFontNames():
+        return
+    candidates: list[tuple[Path, int]] = []
+    if sys.platform == "win32":
+        windows = Path(os.environ.get("WINDIR", "C:/Windows"))
+        candidates.extend([(windows / "Fonts/simhei.ttf", 0), (windows / "Fonts/msyh.ttc", 0)])
+    elif sys.platform == "darwin":
+        candidates.extend([
+            (Path("/System/Library/Fonts/STHeiti Medium.ttc"), 1),
+            (Path("/System/Library/Fonts/STHeiti Light.ttc"), 1),
+            (Path("/System/Library/Fonts/Supplemental/Arial Unicode.ttf"), 0),
+        ])
+    for font_path, subfont_index in candidates:
+        if not font_path.exists():
+            continue
+        try:
+            pdfmetrics.registerFont(TTFont(CERTIFICATE_FONT, str(font_path), subfontIndex=subfont_index))
+            return
+        except Exception:
+            continue
+    pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
+
+
+def _active_certificate_font() -> str:
+    """返回已注册字体名称；无系统字体时使用ReportLab中文CID字体。"""
+    return CERTIFICATE_FONT if CERTIFICATE_FONT in pdfmetrics.getRegisteredFontNames() else "STSong-Light"
+
+
+def _draw_fitted(
+    layer: canvas.Canvas,
+    value: str,
+    x: float,
+    y: float,
+    max_width: float,
+    font_size: float,
+    *,
+    minimum_size: float,
+) -> None:
+    """在限定宽度中左对齐绘制文本，过长时逐步缩小字号。"""
+    if not value:
+        return
+    font = _active_certificate_font()
+    size = font_size
+    while size > minimum_size and pdfmetrics.stringWidth(value, font, size) > max_width:
+        size -= 0.25
+    if pdfmetrics.stringWidth(value, font, size) > max_width:
+        original = value
+        while value and pdfmetrics.stringWidth(value + "...", font, size) > max_width:
+            value = value[:-1]
+        value = value + "..." if value != original else value
+    layer.setFont(font, size)
+    layer.drawString(x, y, value)
+
+
+def _draw_centered(layer: canvas.Canvas, value: str, center_x: float, y: float, font_size: float) -> None:
+    """在表格单元格中心绘制数值。"""
+    if not value:
+        return
+    layer.setFont(_active_certificate_font(), font_size)
+    layer.drawCentredString(center_x, y, value)
 
 
 def build_certificate_replacements(metadata: TestMetadata, session: TestSession, system_number: str) -> dict[str, str]:
@@ -80,7 +349,7 @@ def build_certificate_replacements(metadata: TestMetadata, session: TestSession,
         "$CompanyName$": metadata.company,
         "$Manufacturer$": metadata.manufacturer,
         "$AccuracyLevel$": str(metadata.accuracy_level),
-        "$DisplayResolution$": str(metadata.resolution),
+        "$DisplayResolution$": metadata.resolution_text or str(metadata.resolution),
         "$EnvironmentTemperature$": metadata.temperature,
         "$RelativeHumidity$": metadata.humidity,
         "$StandardDeviceNumber$": metadata.standard_number,
@@ -122,7 +391,7 @@ def build_raw_record_replacements(metadata: TestMetadata, session: TestSession, 
         "$Specifications$": metadata.specifications,
         "$Manufacturer$": metadata.manufacturer,
         "$AccuracyLevel$": _number(metadata.accuracy_level),
-        "$Resolution$": _number(metadata.resolution),
+        "$Resolution$": metadata.resolution_text or _number(metadata.resolution),
         "$DisplayResolution$": _number(display_resolution),
         "$EnvironmentTemperature$": metadata.temperature,
         "$RelativeHumidity$": metadata.humidity,
@@ -135,7 +404,7 @@ def build_raw_record_replacements(metadata: TestMetadata, session: TestSession, 
         "$Tester$": metadata.tester,
         "$ZeroError$": "0",
         "$CheckPointNumber$": "3",
-        "$CheckPointToValue$": f"{_number(metadata.range_max)} N·m",
+        "$CheckPointToValue$": metadata.range_text or f"{_number(metadata.range_max)} N·m",
         "$Wt1$": "", "$Wt2$": "", "$Wt3$": "", "$Wt4$": "",
     }
     # 原始记录模板固定有6行×7项，先全部置空，再按方向分别填入1～3行和4～6行。

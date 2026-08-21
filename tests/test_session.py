@@ -22,8 +22,22 @@ def test_point_calculations_match_legacy_application() -> None:
         point.add(measurement(value, Direction.CLOCKWISE))
     assert point.average == 100.0
     assert point.relative_error("legacy_average") == 0.0
+    assert round(point.maximum_error or 0, 6) == 0.2
     assert round(point.repeatability or 0, 6) == 0.4
     assert point.status(1.0) is PointStatus.QUALIFIED
+
+
+def test_maximum_error_uses_largest_absolute_tolerance_and_is_positive() -> None:
+    point = PointResult(Direction.CLOCKWISE, 6.0)
+    for value in (5.98, 5.97, 5.98):
+        point.add(measurement(value, Direction.CLOCKWISE))
+    assert round(point.maximum_error or 0, 6) == 0.5
+
+
+def test_maximum_error_waits_for_all_three_readings() -> None:
+    point = PointResult(Direction.CLOCKWISE, 10.0)
+    point.add(measurement(10.1, Direction.CLOCKWISE))
+    assert point.maximum_error is None
 
 
 def test_both_directions_participate_in_overall_result() -> None:

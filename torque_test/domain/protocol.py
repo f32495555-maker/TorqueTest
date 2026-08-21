@@ -88,12 +88,15 @@ def parse_v1_frame(frame: bytes, *, invert_direction: bool = False) -> Measureme
         raise ProtocolError("状态字A固定高位无效")
     if not status_b & 0x40:
         raise ProtocolError("状态字B固定高位无效")
-    digits = frame[3:8]
-    if not all(0x30 <= item <= 0x39 for item in digits):
-        raise ProtocolError("测量值不是5位ASCII数字")
+    # 协议文档写的是5位ASCII数字，但实机在数值较短时使用0x20空格左补齐，
+    # 例如"  004"；同时兼容文档描述的"00004"零补齐形式。
+    number_field = frame[3:8].decode("ascii", errors="replace")
+    digits = number_field.lstrip(" ")
+    if not digits or not digits.isdigit():
+        raise ProtocolError("测量值不是有效的5字符ASCII数字（允许左侧空格补齐）")
 
     decimals = status_a & 0b11
-    raw_number = int(digits.decode("ascii"))
+    raw_number = int(digits)
     value = raw_number / (10**decimals)
     unit_code = (status_a >> 2) & 0b111
     try:

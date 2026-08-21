@@ -9,4 +9,5 @@ build/
 config.toml
 logs/
 reports/
-
+tmp/
+output/

@@ -43,3 +43,19 @@ def test_invalid_digits_are_rejected() -> None:
     with pytest.raises(ProtocolError):
         parse_v1_frame(bytes(invalid))
 
+
+def test_parse_real_device_frame_with_space_padded_number() -> None:
+    # 2026-08-20从LN2000实机抓取：逆时针、N·m、2位小数、Track、C档，数值"  004"。
+    result = parse_v1_frame(bytes.fromhex("02 D2 60 20 20 30 30 34 0D"))
+    assert result.value == 0.04
+    assert result.value_nm == 0.04
+    assert result.direction is Direction.COUNTERCLOCKWISE
+    assert result.unit == "N·m"
+    assert result.peak_mode is False
+    assert result.range_code == "C"
+
+
+def test_space_padding_is_only_valid_on_the_left() -> None:
+    invalid = bytes.fromhex("02 D2 60 30 20 30 30 34 0D")
+    with pytest.raises(ProtocolError):
+        parse_v1_frame(invalid)
